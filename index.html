@@ -32,17 +32,22 @@ const SETTINGS = Object.freeze({
   </script>
   <style>
     html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-    body { display: grid; place-items: center; }
     .stage {
-      position: relative;
-      width: min(100vw, calc(100vh * 16 / 9));
-      width: min(100vw, calc(100dvh * 16 / 9));
-      aspect-ratio: 16 / 9;
+      position: fixed;
+      inset: 0;
       overflow: hidden;
       isolation: isolate;
-      container-type: inline-size;
+      background: #000;
+      container-type: size;
     }
-    .stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+    .picture {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    .picture canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
     #arctic { z-index: 0; }
     #scene { z-index: 1; mix-blend-mode: screen; }
     #accents { z-index: 3; pointer-events: none; }
@@ -100,7 +105,7 @@ const SETTINGS = Object.freeze({
     pointer-events: none;
     color: #c7e6ff;
     font-family: "华文中宋", "STZhongsong", "FangSong", "仿宋", "STFangsong", "Songti SC", serif;
-    font-size: clamp(30px, 3.5cqw, 84px);
+    font-size: clamp(18px, 2.6cqw, 64px);
     font-weight: 500;
     letter-spacing: 0.22em;
     line-height: 1.45;
@@ -175,19 +180,6 @@ const SETTINGS = Object.freeze({
     color: #1c1408;
   }
 
-  .music-credit {
-    position: absolute;
-    z-index: 6;
-    left: 3.2%;
-    bottom: 2.4%;
-    margin: 0;
-    max-width: 46%;
-    color: rgba(199, 230, 255, 0.62);
-    font: 11px/1.3 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    letter-spacing: 0.02em;
-    pointer-events: none;
-  }
-
   @keyframes blessing-in {
     from { opacity: 0; transform: translateY(14px); }
     to { opacity: 1; transform: none; }
@@ -202,6 +194,26 @@ const SETTINGS = Object.freeze({
     50% { box-shadow: 0 0 16px rgba(255, 220, 160, 0.5); }
   }
 
+  @media (max-aspect-ratio: 1 / 1) {
+    .winter-code { display: none; }
+
+    .blessing {
+      top: 8%;
+      right: 2%;
+      font-size: clamp(16px, 4.6vw, 24px);
+      letter-spacing: 0.12em;
+      line-height: 1.3;
+    }
+
+    .music-toggle {
+      left: max(3%, env(safe-area-inset-left));
+      top: max(3%, env(safe-area-inset-top));
+      bottom: auto;
+      font-size: 12px;
+      padding: 0.45em 0.8em;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .blessing, .music-toggle { animation: none; }
     .snowfall span { animation: none; top: var(--rest); }
@@ -210,6 +222,7 @@ const SETTINGS = Object.freeze({
 </head>
 <body>
   <main class="stage" role="img" aria-label="A glowing five-pointed star bounces on a frozen lake and draws a Christmas tree beneath the aurora. Merry Christmas.">
+    <div class="picture">
     <canvas id="arctic" aria-hidden="true"></canvas>
     <canvas id="scene" aria-hidden="true"></canvas>
     <div class="winter-code" aria-hidden="true">
@@ -294,13 +307,13 @@ const SETTINGS = Object.freeze({
 </div>
     <canvas id="accents" aria-hidden="true"></canvas>
     <div class="snowfall" aria-hidden="true"></div>
+    </div>
     <aside class="blessing" lang="zh-CN">
       <p>祝麦麦姐姐</p>
       <p>雪落圣诞</p>
       <p>喜乐无忧</p>
     </aside>
     <button type="button" class="music-toggle" id="musicToggle" aria-pressed="false">播放英文歌</button>
-    <p class="music-credit">We Wish You a Merry Christmas · Kevin MacLeod (incompetech.com) · CC BY 3.0</p>
     <audio id="carol" src="we-wish-you-a-merry-christmas.mp3" loop preload="auto"></audio>
   </main>
   <script>
@@ -1144,7 +1157,18 @@ function cameraView(yaw, pitch, zoom, shiftX, shiftY) {
   };
 }
 
-function projectScenePoint(camera, x, y, z, aspect = 16 / 9, result = {}) {
+function sceneAspect() {
+  const box = (typeof picture !== 'undefined' && picture ? picture : stage).getBoundingClientRect();
+  return Math.max(0.42, box.width / Math.max(1, box.height));
+}
+
+function fittedZoom(zoom) {
+  const aspect = sceneAspect();
+  if (aspect >= 0.95) return zoom;
+  return zoom * Math.min(1, aspect / (16 / 9) * 1.65);
+}
+
+function projectScenePoint(camera, x, y, z, aspect = sceneAspect(), result = {}) {
   const [cosYaw, sinYaw, cosPitch, sinPitch] = camera.orientation;
   const viewX = x * cosYaw - z * sinYaw;
   const depth = z * cosYaw + x * sinYaw;
@@ -1160,7 +1184,7 @@ function projectScenePoint(camera, x, y, z, aspect = 16 / 9, result = {}) {
 
 function cameraAt(time, still = false) {
   const cues = SETTINGS.phases;
-  if (still || time >= cues.crown) return cameraView(0, levelView, 1, 0, 0);
+  if (still || time >= cues.crown) return cameraView(0, levelView, fittedZoom(1), 0, 0);
 
   // Track the landing line at ice level so the star rises freely inside the shot.
   const glide = smooth(0, cues.secondTouch, time);
@@ -1171,7 +1195,7 @@ function cameraAt(time, still = false) {
   const trackZ = mix(firstTakeoff.z, launchPoint.z, glide);
   const yaw = mix(-.135 + .07 * glide, 0, pullback);
   const pitch = mix(.019 + .012 * glide, levelView, pullback);
-  const zoom = mix(1.54 + .16 * glide, mix(1.34, 1, pullback), jumpOut);
+  const zoom = fittedZoom(mix(1.54 + .16 * glide, mix(1.34, 1, pullback), jumpOut));
   const base = cameraView(yaw, pitch, zoom, 0, 0);
   const ice = projectScenePoint(base, trackX, .115, trackZ);
   const aimX = mix(-.15, .075, glide);
@@ -2303,7 +2327,7 @@ function createVintageBaubles() {
       const y = TREE_HEIGHT * ornament.height;
       const radius = ornament.radius * (1 + .007 * Math.sin(time * .93 + y * 3.1));
       ornament.front = sine * cosYaw + cosine * sinYaw;
-      projectScenePoint(camera, cosine * radius, y, sine * radius, 16 / 9, ornament.screen);
+      projectScenePoint(camera, cosine * radius, y, sine * radius, sceneAspect(), ornament.screen);
     }
     ornaments.sort((left, right) => left.front - right.front);
 
@@ -2516,7 +2540,7 @@ function createChristmasDecor() {
       const worldY = TREE_HEIGHT * item.h;
       const radius = item.radius * (1 + .007 * Math.sin(time * .93 + worldY * 3.1));
       item.front = sine * cosYaw + cosine * sinYaw;
-      projectScenePoint(camera, cosine * radius, worldY, sine * radius, 16 / 9, item.point);
+      projectScenePoint(camera, cosine * radius, worldY, sine * radius, sceneAspect(), item.point);
     }
     ornaments.sort((a, b) => a.front - b.front);
 
@@ -2836,19 +2860,48 @@ function createOverlay(canvas, options = {}) {
 
   return function draw(time, camera, opening) {
     if (!context) return;
-    const scaleX = canvas.width / width;
-    const scaleY = canvas.height / height;
+    const viewW = canvas.width;
+    const viewH = canvas.height;
+    const scaleX = viewW / width;
+    const scaleY = viewH / height;
     context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     context.clearRect(0, 0, width, height);
-    drawBaubles(context, time, camera);
-    drawDecor(context, time, camera);
-    drawSnow(time);
-    drawStar(context, time, opening.star, camera);
-    drawGreeting(context, time, scaleY, { start: titleAt, duration: 1.50, baseline: titleY, width: 550 });
+    const arc = context.arc;
+    const drawImage = context.drawImage;
+    const squash = scaleY / Math.max(0.001, scaleX);
+    if (Math.abs(squash - 1) > 0.08) {
+      context.arc = function (x, y, radius, start, end, counterclockwise) {
+        context.save();
+        context.translate(x, y);
+        context.scale(squash, 1);
+        arc.call(context, 0, 0, radius, start, end, counterclockwise);
+        context.restore();
+      };
+      context.drawImage = function (image, dx, dy, dw, dh) {
+        context.save();
+        context.translate(dx, dy);
+        context.scale(squash, 1);
+        if (dw === undefined) drawImage.call(context, image, 0, 0);
+        else drawImage.call(context, image, 0, 0, dw, dh);
+        context.restore();
+      };
+    }
+    try {
+      drawBaubles(context, time, camera);
+      drawDecor(context, time, camera);
+      drawSnow(time);
+      drawStar(context, time, opening.star, camera);
+      const greetWidth = sceneAspect() < 1 ? 200 : 550;
+      drawGreeting(context, time, scaleY, { start: titleAt, duration: 1.50, baseline: titleY, width: greetWidth });
+    } finally {
+      context.arc = arc;
+      context.drawImage = drawImage;
+    }
   };
 }
 
 const stage = document.querySelector('.stage');
+const picture = document.querySelector('.picture');
 const accents = document.querySelector('#accents');
 const arctic = document.querySelector('#arctic');
 let canvas = document.querySelector('#scene');
@@ -2873,7 +2926,7 @@ function useCanvas() {
 }
 
 function fit() {
-  const box = stage.getBoundingClientRect();
+  const box = picture.getBoundingClientRect();
   const ratio = Math.min(devicePixelRatio || 1, 2, SETTINGS.maxRenderHeight / Math.max(1, box.height));
   const height = Math.max(2, Math.round(box.height * ratio));
   const width = Math.max(2, Math.round(box.width * ratio));
@@ -2939,7 +2992,7 @@ function resume() {
 new ResizeObserver(() => {
   fit();
   paint(elapsed);
-}).observe(stage);
+}).observe(picture);
 window.addEventListener('resize', () => {
   fit();
   paint(elapsed);
