@@ -2878,11 +2878,16 @@ function createOverlay(canvas, options = {}) {
         context.restore();
       };
       context.drawImage = function (image, dx, dy, dw, dh) {
+        if (dw === undefined) {
+          drawImage.call(context, image, dx, dy);
+          return;
+        }
+        const centerX = dx + dw / 2;
+        const centerY = dy + dh / 2;
         context.save();
-        context.translate(dx, dy);
+        context.translate(centerX, centerY);
         context.scale(squash, 1);
-        if (dw === undefined) drawImage.call(context, image, 0, 0);
-        else drawImage.call(context, image, 0, 0, dw, dh);
+        drawImage.call(context, image, -dw / 2, -dh / 2, dw, dh);
         context.restore();
       };
     }
