@@ -3056,33 +3056,187 @@ for (let index = 0; index < 84; index++) {
 }
 
 // English carol: We Wish You a Merry Christmas, Kevin MacLeod, CC BY 3.0.
+// Mobile browsers often stall HTMLAudioElement under heavy canvas/WebGL load;
+// decode once into Web Audio and loop an AudioBufferSourceNode instead.
 const musicButton = document.querySelector('#musicToggle');
 const carol = document.querySelector('#carol');
 carol.volume = 0.7;
+carol.preload = 'auto';
+
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+let gainNode = null;
+let carolBuffer = null;
+let carolSource = null;
+let carolLoad = null;
+let wantCarol = false;
+let usingElementFallback = false;
+let elementWatch = 0;
+let elementLastTime = -1;
 
 function setMusicButton(playing) {
   musicButton.setAttribute('aria-pressed', playing ? 'true' : 'false');
   musicButton.textContent = playing ? '暂停音乐' : '播放英文歌';
 }
 
-function startCarol() {
+function ensureAudioGraph() {
+  if (!AudioCtx) return null;
+  if (!audioCtx) {
+    audioCtx = new AudioCtx();
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = 0.7;
+    gainNode.connect(audioCtx.destination);
+  }
+  return audioCtx;
+}
+
+function loadCarolBuffer() {
+  if (carolBuffer) return Promise.resolve(carolBuffer);
+  if (carolLoad) return carolLoad;
+  const ctx = ensureAudioGraph();
+  if (!ctx) return Promise.reject(new Error('no AudioContext'));
+  const url = carol.currentSrc || carol.getAttribute('src');
+  carolLoad = fetch(url)
+    .then((response) => {
+      if (!response.ok) throw new Error('carol fetch failed');
+      return response.arrayBuffer();
+    })
+    .then((data) => ctx.decodeAudioData(data.slice(0)))
+    .then((decoded) => {
+      carolBuffer = decoded;
+      return decoded;
+    })
+    .catch((error) => {
+      carolLoad = null;
+      throw error;
+    });
+  return carolLoad;
+}
+
+function stopCarolSource() {
+  if (!carolSource) return;
+  try { carolSource.onended = null; carolSource.stop(); } catch (_) {}
+  try { carolSource.disconnect(); } catch (_) {}
+  carolSource = null;
+}
+
+function startCarolSource() {
+  if (!wantCarol || !carolBuffer || !audioCtx || !gainNode) return;
+  stopCarolSource();
+  carolSource = audioCtx.createBufferSource();
+  carolSource.buffer = carolBuffer;
+  carolSource.loop = true;
+  carolSource.connect(gainNode);
+  carolSource.start(0);
+  usingElementFallback = false;
+  setMusicButton(true);
+}
+
+function clearElementWatch() {
+  if (elementWatch) {
+    clearInterval(elementWatch);
+    elementWatch = 0;
+  }
+  elementLastTime = -1;
+}
+
+function startElementFallback() {
+  usingElementFallback = true;
   const pending = carol.play();
-  if (pending && pending.then) pending.then(() => setMusicButton(true), () => {});
+  if (pending && pending.then) {
+    pending.then(() => setMusicButton(true), () => {
+      if (wantCarol) setMusicButton(false);
+    });
+  } else {
+    setMusicButton(!carol.paused);
+  }
+  clearElementWatch();
+  // If the media element stalls (currentTime freezes while "playing"), nudge it.
+  elementWatch = setInterval(() => {
+    if (!wantCarol || !usingElementFallback || carol.paused) return;
+    const now = carol.currentTime;
+    if (elementLastTime >= 0 && Math.abs(now - elementLastTime) < 0.02) {
+      const t = now;
+      try {
+        carol.pause();
+        carol.currentTime = t;
+        const again = carol.play();
+        if (again && again.catch) again.catch(() => {});
+      } catch (_) {}
+    }
+    elementLastTime = carol.currentTime;
+  }, 800);
+}
+
+function startCarol() {
+  wantCarol = true;
+  if (!AudioCtx) {
+    startElementFallback();
+    return;
+  }
+  const ctx = ensureAudioGraph();
+  const unlock = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+  unlock
+    .then(() => loadCarolBuffer())
+    .then(() => {
+      if (!wantCarol) return;
+      if (ctx.state === 'suspended') return ctx.resume();
+    })
+    .then(() => {
+      if (wantCarol) startCarolSource();
+    })
+    .catch(() => {
+      if (wantCarol) startElementFallback();
+    });
 }
 
 function stopCarol() {
+  wantCarol = false;
+  stopCarolSource();
+  clearElementWatch();
+  usingElementFallback = false;
   carol.pause();
   setMusicButton(false);
 }
 
+function reviveCarol() {
+  if (!wantCarol) return;
+  if (usingElementFallback) {
+    if (carol.paused) {
+      const pending = carol.play();
+      if (pending && pending.catch) pending.catch(() => {});
+    }
+    return;
+  }
+  if (!audioCtx) return;
+  const kick = () => {
+    if (!wantCarol) return;
+    if (audioCtx.state !== 'running') {
+      audioCtx.resume().then(() => {
+        if (wantCarol) startCarolSource();
+      }, () => {});
+      return;
+    }
+    // iOS can leave the context "running" with a dead source after interruptions.
+    startCarolSource();
+  };
+  setTimeout(kick, 120);
+}
+
 musicButton.addEventListener('click', (event) => {
   event.stopPropagation();
-  if (!carol.paused) stopCarol();
+  if (wantCarol) stopCarol();
   else startCarol();
 });
 document.addEventListener('pointerdown', (event) => {
   if (event.target.closest('#musicToggle')) return;
-  if (carol.paused) startCarol();
+  if (!wantCarol) startCarol();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') reviveCarol();
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) reviveCarol();
 });
 startCarol();
   </script>
